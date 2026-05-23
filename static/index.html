@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Symptom Triage Chatbot</title>
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f4f7f6; margin: 0; padding: 20px; display: flex; justify-content: center; }
+        .chat-container { width: 100%; max-width: 600px; background: white; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); display: flex; flex-direction: column; height: 90vh; }
+        .chat-header { background: #2563eb; color: white; padding: 15px 20px; border-radius: 12px 12px 0 0; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
+        .chat-body { flex: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 15px; }
+        .message { padding: 12px 16px; border-radius: 12px; max-width: 80%; line-height: 1.4; word-wrap: break-word; }
+        .user-message { background: #eff6ff; color: #1e3a8a; align-self: flex-end; border-bottom-right-radius: 4px; }
+        .bot-message { background: #f3f4f6; color: #1f2937; align-self: flex-start; border-bottom-left-radius: 4px; }
+        .chat-input { display: flex; padding: 15px; border-top: 1px solid #e5e7eb; }
+        .chat-input input { flex: 1; padding: 12px; border: 1px solid #d1d5db; border-radius: 8px; outline: none; }
+        .chat-input button { background: #2563eb; color: white; border: none; padding: 12px 20px; margin-left: 10px; border-radius: 8px; cursor: pointer; font-weight: bold; }
+        .chat-input button:hover { background: #1d4ed8; }
+        .loading { display: none; align-self: flex-start; font-size: 0.9em; color: #6b7280; padding: 0 20px; margin-bottom: 15px; }
+        .setup-container { text-align: center; margin-top: 20px; }
+    </style>
+</head>
+<body>
+
+<div class="chat-container">
+    <div class="chat-header">
+        <span>🩺 Triage Assistant</span>
+        <div>
+            <button id="copyBtn" style="background:transparent;border:none;color:white;cursor:pointer;margin-right:10px;font-size:1.2em;display:none;" onclick="copyConversation()" title="Salin Percakapan">📋</button>
+            <button id="endSessionBtn" style="background:transparent;border:1px solid white;color:white;padding:5px 10px;border-radius:4px;cursor:pointer;" onclick="location.reload()">Reset Sesi</button>
+        </div>
+    </div>
+    <div class="chat-body" id="chatBody">
+        <div class="setup-container" id="setupContainer">
+            <p>Masukkan API Key Anda untuk memulai:</p>
+            <input type="password" id="apiKeyInput" value="secret" style="padding:10px;width:80%;margin-bottom:10px;border-radius:6px;border:1px solid #ccc;">
+            <p>ID Pasien (UUID):</p>
+            <input type="text" id="patientIdInput" value="00000000-0000-0000-0000-000000000001" style="padding:10px;width:80%;margin-bottom:10px;border-radius:6px;border:1px solid #ccc;">
+            <br>
+            <button onclick="startSession()" style="padding:10px 20px;background:#2563eb;color:white;border:none;border-radius:6px;cursor:pointer;margin-top:10px;">Mulai Sesi</button>
+        </div>
+    </div>
+    <div class="loading" id="loading">Asisten sedang mengetik...</div>
+    <div class="chat-input" id="chatInputArea" style="display:none;">
+        <input type="text" id="messageInput" placeholder="Ketik keluhan Anda di sini..." onkeypress="if(event.key === 'Enter') sendMessage()">
+        <button onclick="sendMessage()">Kirim</button>
+    </div>
+</div>
+
+<script>
+    let currentSessionId = null;
+    let apiKey = null;
+
+    async function startSession() {
+        apiKey = document.getElementById('apiKeyInput').value;
+        const patientId = document.getElementById('patientIdInput').value;
+        
+        document.getElementById('setupContainer').innerHTML = "Membuat sesi...";
+        
+        try {
+            const res = await fetch('/api/v1/sessions/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-API-Key': apiKey
+                },
+                body: JSON.stringify({ patient_id: patientId })
+            });
+            const data = await res.json();
+            
+            if(res.ok) {
+                currentSessionId = data.id;
+                document.getElementById('setupContainer').style.display = 'none';
+                document.getElementById('chatInputArea').style.display = 'flex';
+                document.getElementById('copyBtn').style.display = 'inline-block';
+                appendMessage("bot", "Halo, saya asisten triase medis Anda. Keluhan apa yang Anda rasakan hari ini?");
+            } else {
+                alert("Error: " + JSON.stringify(data));
+                document.getElementById('setupContainer').innerHTML = `<button onclick="location.reload()" style="padding:10px;background:#ef4444;color:white;border:none;border-radius:6px;cursor:pointer;">Coba Lagi</button>`;
+            }
+        } catch(e) {
+            alert("Connection error: " + e.message);
+        }
+    }
+
+    async function sendMessage() {
+        const input = document.getElementById('messageInput');
+        const text = input.value.trim();
+        if(!text || !currentSessionId) return;
+
+        appendMessage("user", text);
+        input.value = "";
+        document.getElementById('loading').style.display = "block";
+
+        try {
+            const res = await fetch('/api/v1/chat/message', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-API-Key': apiKey
+                },
+                body: JSON.stringify({ session_id: currentSessionId, message: text })
+            });
+            const data = await res.json();
+            document.getElementById('loading').style.display = "none";
+            
+            if(res.ok) {
+                appendMessage("bot", data.response);
+                if(data.is_complete) {
+                    document.getElementById('chatInputArea').innerHTML = "<div style='width:100%;text-align:center;color:#6b7280;padding:10px;'><em>Sesi telah selesai.</em></div>";
+                    fetchSummary();
+                }
+            } else {
+                appendMessage("bot", "Error: " + (data.detail || "Terjadi kesalahan"));
+            }
+        } catch(e) {
+            document.getElementById('loading').style.display = "none";
+            appendMessage("bot", "Koneksi terputus.");
+        }
+    }
+
+    async function fetchSummary() {
+        try {
+            const res = await fetch('/api/v1/summary/' + currentSessionId, {
+                headers: { 'X-API-Key': apiKey }
+            });
+            const data = await res.json();
+            if(res.ok) {
+                let diag = data.possible_conditions.map(c => `<li>${c.name} (${(c.confidence*100).toFixed(0)}%)</li>`).join('');
+                if(!diag) diag = "<li>Sistem masih memproses data (atau graf pengetahuan tidak mencukupi)</li>";
+                
+                let rawDiagList = data.possible_conditions.map(c => `- ${c.name}`).join('\n');
+                if(!rawDiagList) rawDiagList = "- Sistem masih memproses data (atau graf pengetahuan tidak mencukupi)";
+                let rawSummaryText = `[Ringkasan untuk Dokter]\n\nUrgensi: ${data.urgency_flag}\nKemungkinan Penyakit:\n${rawDiagList}`;
+                let encodedSummary = encodeURIComponent(rawSummaryText);
+                
+                let summaryHTML = `<div style="background:#fef3c7;border:1px solid #f59e0b;padding:15px;border-radius:8px;margin-top:10px;font-size:0.9em;color:#92400e;position:relative;">
+                    <button onclick="copySummary(this, '${encodedSummary}')" style="position:absolute;top:10px;right:10px;background:transparent;border:none;cursor:pointer;font-size:1.2em;" title="Salin Ringkasan">📋</button>
+                    <strong style="font-size:1.1em;display:block;margin-bottom:8px;">[Ringkasan untuk Dokter]</strong>
+                    <strong>Urgensi:</strong> ${data.urgency_flag}<br>
+                    <strong>Kemungkinan Penyakit:</strong><br><ul style="margin-top:5px;padding-left:20px;">${diag}</ul>
+                </div>`;
+                const div = document.createElement('div');
+                div.innerHTML = summaryHTML;
+                document.getElementById('chatBody').appendChild(div);
+                scrollToBottom();
+            }
+        } catch(e) {
+            console.log(e);
+        }
+    }
+
+    function appendMessage(role, text) {
+        const div = document.createElement('div');
+        div.className = `message ${role}-message`;
+        div.innerText = text;
+        document.getElementById('chatBody').appendChild(div);
+        scrollToBottom();
+    }
+
+    function scrollToBottom() {
+        const body = document.getElementById('chatBody');
+        body.scrollTop = body.scrollHeight;
+    }
+
+    function copyConversation() {
+        const messages = document.querySelectorAll('#chatBody .message');
+        let formattedText = "";
+        
+        messages.forEach(msg => {
+            if (msg.classList.contains('user-message')) {
+                formattedText += "> Saya:\n" + msg.innerText + "\n\n";
+            } else if (msg.classList.contains('bot-message')) {
+                formattedText += "> Triage Assistant:\n" + msg.innerText + "\n\n";
+            }
+        });
+        
+        if (formattedText) {
+            navigator.clipboard.writeText(formattedText.trim()).then(() => {
+                const btn = document.getElementById('copyBtn');
+                btn.innerText = "✅";
+                setTimeout(() => { btn.innerText = "📋"; }, 2000);
+            }).catch(err => {
+                alert("Gagal menyalin teks: " + err);
+            });
+        }
+    }
+
+    function copySummary(btn, encodedText) {
+        const text = decodeURIComponent(encodedText);
+        navigator.clipboard.writeText(text).then(() => {
+            btn.innerText = "✅";
+            setTimeout(() => { btn.innerText = "📋"; }, 2000);
+        }).catch(err => alert("Gagal menyalin ringkasan: " + err));
+    }
+</script>
+</body>
+</html>
